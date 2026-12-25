@@ -1,11 +1,11 @@
 {
     "name": "mxfdmx",
-    "version": "1.0.2",
+    "version": "1.1.0",
     "description": "MXF demultiplexer",
     "filters": [
         "mxfdmx"
     ],
-    "help": "This filter demultiplexes MXF files (.mxf), the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes, DNxHD and DNxHR (VC-3), and DV pictures, each for the decoder of that codec, and PCM sound of 8 to 32 bits. DVCPRO50 and HD, MPEG-4 and uncompressed pictures have no decoder here and are ignored with a message; encrypted files are refused.",
+    "help": "This filter demultiplexes MXF files (.mxf), the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes, DNxHD and DNxHR (VC-3), and DV pictures, each for the decoder of that codec, and PCM sound of 8 to 32 bits. DVCPRO50 and HD, MPEG-4 and uncompressed pictures have no decoder here and are ignored with a message; encrypted files are refused. It also plays the packages of digital cinema (DCP) and of programme masters (IMF), given their asset map (ASSETMAP.xml) or a composition playlist: the reels and the clips follow each other as one programme. This needs a full solver, that fetches the other files of the package. Encrypted and 3D packages are refused.",
     "support": [
         "video",
         "audio"
@@ -15,7 +15,9 @@
         "mxfdmx": "dmx_mxf.c"
     },
     "Format": [
-        "MXF"
+        "MXF",
+        "DCP",
+        "IMF"
     ],
     "extension": {
         "mxf": "video"

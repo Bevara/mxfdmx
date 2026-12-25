@@ -1175,7 +1175,7 @@ size_t mxf_read_sound(Mxf *m, short *out, size_t n)
 			p = m->data + s->seg[s->cur].at + s->cur_at;
 			if (m->nsnd == 2)
 				v[i] = value(s, p, 0);
-			else if (s->channels == 6 && !s->aes3)
+			else if ((s->channels == 6 || (m->cinema && s->channels > 6)) && !s->aes3)
 			{
 				/* left, right, centre, low, left and right behind: dialogue
 				 * is in the centre. Halved, so as not to clip. */
@@ -1202,6 +1202,26 @@ size_t mxf_read_sound(Mxf *m, short *out, size_t n)
 			*out++ = (short)v[1];
 	}
 	return done;
+}
+
+void mxf_seek_sound(Mxf *m, unsigned long long sample)
+{
+	int i;
+	for (i = 0; i < m->nsnd; i++)
+	{
+		MxfSound *s = &m->snd[i];
+		unsigned long long left = sample;
+		for (s->cur = s->cur_at = 0; s->cur < s->nseg; s->cur++)
+		{
+			unsigned long long n = (s->seg[s->cur].size + s->block - 1) / s->block;
+			if (left < n)
+			{
+				s->cur_at = (size_t)left * s->block;
+				break;
+			}
+			left -= n;
+		}
+	}
 }
 
 /* ------------------------------------------------------------------------- */

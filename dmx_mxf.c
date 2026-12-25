@@ -6,7 +6,8 @@
  *  MXF (SMPTE 377) is the container of television production and of digital
  *  cinema. mxf.c finds the pictures and the sound; this file hands them to the
  *  session: a video pid with its codec for the decoder to be found, and the
- *  sound as PCM, which needs none.
+ *  sound as PCM, which needs none. The packages made of several such files are
+ *  the matter of dmx_package.c.
  */
 
 #include <emscripten/emscripten.h>
@@ -16,24 +17,14 @@
 #include <gpac/avparse.h>
 #include <string.h>
 
-#include "mxf.h"
-
-typedef struct
-{
-	GF_FilterPid *ipid, *v_opid, *a_opid;
-	Mxf mxf;
-	Bool opened;
-	size_t next;          /* the next picture */
-	u32 delay;            /* pictures by which H.264 is presented late */
-	u8 *config;           /* of H.264 */
-	u32 config_size;
-	u64 samples;
-	Bool sound_done;
-} GF_MXFDmxCtx;
+#include "dmx_mxf.h"
+#include "package.h"
 
 static GF_Err mxfdmx_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool is_remove)
 {
 	GF_MXFDmxCtx *ctx = gf_filter_get_udta(filter);
+	if (ctx->ipid && (pid != ctx->ipid))
+		return ctx->package ? package_configure_pid(ctx, pid, is_remove) : is_remove ? GF_OK : GF_REQUIRES_NEW_INSTANCE;
 	if (is_remove)
 	{
 		if (ctx->v_opid) gf_filter_pid_remove(ctx->v_opid);
@@ -189,7 +180,6 @@ static u32 mxfdmx_codec(const Mxf *m)
 static GF_Err mxfdmx_new_video(GF_Filter *filter, GF_MXFDmxCtx *ctx)
 {
 	Mxf *m = &ctx->mxf;
-	GF_FilterPid *pid;
 	GF_Err e;
 	if (m->codec == MXF_AVC)
 	{
@@ -202,9 +192,16 @@ static GF_Err mxfdmx_new_video(GF_Filter *filter, GF_MXFDmxCtx *ctx)
 			if ((m->pic[i].shown < (long long)i) && ((long long)i - m->pic[i].shown > ctx->delay))
 				ctx->delay = (u32)(i - m->pic[i].shown);
 	}
-	pid = ctx->v_opid = gf_filter_pid_new(filter);
-	if (!pid)
+	ctx->v_opid = gf_filter_pid_new(filter);
+	if (!ctx->v_opid)
 		return GF_OUT_OF_MEM;
+	mxfdmx_describe_video(ctx, m);
+	return GF_OK;
+}
+
+void mxfdmx_describe_video(GF_MXFDmxCtx *ctx, const Mxf *m)
+{
+	GF_FilterPid *pid = ctx->v_opid;
 	gf_filter_pid_set_property(pid, GF_PROP_PID_STREAM_TYPE, &PROP_UINT(GF_STREAM_VISUAL));
 	gf_filter_pid_set_property(pid, GF_PROP_PID_CODECID, &PROP_UINT(mxfdmx_codec(m)));
 	gf_filter_pid_set_property(pid, GF_PROP_PID_TIMESCALE, &PROP_UINT(m->fps_num));
@@ -248,13 +245,10 @@ static GF_Err mxfdmx_new_video(GF_Filter *filter, GF_MXFDmxCtx *ctx)
 		if (m->colour == MXF_XYZ)
 			gf_filter_pid_set_property(pid, GF_PROP_PID_COLR_PRIMARIES, &PROP_UINT(10));
 	}
-	return GF_OK;
 }
 
-static GF_Err mxfdmx_new_sound(GF_Filter *filter, GF_MXFDmxCtx *ctx)
+GF_Err mxfdmx_new_sound(GF_Filter *filter, GF_MXFDmxCtx *ctx, u32 rate, u32 channels)
 {
-	Mxf *m = &ctx->mxf;
-	u32 rate = m->snd[0].rate;
 	GF_FilterPid *pid = ctx->a_opid = gf_filter_pid_new(filter);
 	if (!pid)
 		return GF_OUT_OF_MEM;
@@ -263,8 +257,8 @@ static GF_Err mxfdmx_new_sound(GF_Filter *filter, GF_MXFDmxCtx *ctx)
 	gf_filter_pid_set_property(pid, GF_PROP_PID_AUDIO_FORMAT, &PROP_UINT(GF_AUDIO_FMT_S16));
 	gf_filter_pid_set_property(pid, GF_PROP_PID_SAMPLE_RATE, &PROP_UINT(rate));
 	gf_filter_pid_set_property(pid, GF_PROP_PID_TIMESCALE, &PROP_UINT(rate));
-	gf_filter_pid_set_property(pid, GF_PROP_PID_NUM_CHANNELS, &PROP_UINT(m->out_channels));
-	gf_filter_pid_set_property(pid, GF_PROP_PID_CHANNEL_LAYOUT, &PROP_LONGUINT((m->out_channels == 2)
+	gf_filter_pid_set_property(pid, GF_PROP_PID_NUM_CHANNELS, &PROP_UINT(channels));
+	gf_filter_pid_set_property(pid, GF_PROP_PID_CHANNEL_LAYOUT, &PROP_LONGUINT((channels == 2)
 		? (GF_AUDIO_CH_FRONT_LEFT | GF_AUDIO_CH_FRONT_RIGHT) : GF_AUDIO_CH_FRONT_CENTER));
 	return GF_OK;
 }
@@ -295,7 +289,7 @@ static GF_Err mxfdmx_open(GF_Filter *filter, GF_MXFDmxCtx *ctx, const u8 *data, 
 	if (e)
 		return e;
 	if (m->nsnd)
-		e = mxfdmx_new_sound(filter, ctx);
+		e = mxfdmx_new_sound(filter, ctx, m->snd[0].rate, m->out_channels);
 	else if (m->skipped_sound)
 		GF_LOG(GF_LOG_WARNING, GF_LOG_CONTAINER, ("[MXFDmx] The sound %s: it is ignored\n", m->skipped_sound));
 	if (m->more_sound && m->nsnd)
@@ -390,6 +384,8 @@ static GF_Err mxfdmx_process(GF_Filter *filter)
 
 	if (!ctx->ipid)
 		return GF_OK;
+	if (ctx->package)
+		return package_process(filter, ctx);
 	pck = gf_filter_pid_get_packet(ctx->ipid);
 	if (!pck)
 	{
@@ -402,6 +398,17 @@ static GF_Err mxfdmx_process(GF_Filter *filter)
 		return GF_OK;
 	}
 	data = gf_filter_pck_get_data(pck, &size);
+	if (!ctx->opened && data && pkg_kind((const char *)data, size))
+	{
+		GF_Err e = package_start(filter, ctx, data, size);
+		gf_filter_pid_drop_packet(ctx->ipid);
+		if (e)
+		{
+			gf_filter_setup_failure(filter, e);
+			return e;
+		}
+		return package_process(filter, ctx);
+	}
 	if (!ctx->opened)
 	{
 		GF_Err e = data ? mxfdmx_open(filter, ctx, data, size) : GF_IO_ERR;
@@ -439,13 +446,28 @@ static GF_Err mxfdmx_process(GF_Filter *filter)
 static void mxfdmx_finalize(GF_Filter *filter)
 {
 	GF_MXFDmxCtx *ctx = gf_filter_get_udta(filter);
+	package_stop(ctx);
 	mxf_close(&ctx->mxf);
 	if (ctx->config)
 		gf_free(ctx->config);
 }
 
+static GF_Err mxfdmx_initialize(GF_Filter *filter)
+{
+	/* the files of a package */
+	gf_filter_set_max_extra_input_pids(filter, 3);
+	return GF_OK;
+}
+
 static const char *mxfdmx_probe_data(const u8 *data, u32 size, GF_FilterProbeScore *score)
 {
+	/* the lists of a package: other files are in XML, and those of the first
+	 * packages have no extension */
+	if (pkg_kind((const char *)data, size))
+	{
+		*score = GF_FPROBE_SUPPORTED;
+		return "application/x-smpte-package+xml";
+	}
 	if (mxf_find_start(data, size) < 0)
 		return NULL;
 	*score = GF_FPROBE_SUPPORTED;
@@ -455,7 +477,7 @@ static const char *mxfdmx_probe_data(const u8 *data, u32 size, GF_FilterProbeSco
 static const GF_FilterCapability MXFDmxCaps[] = {
 	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_FILE),
 	CAP_STRING(GF_CAPS_INPUT, GF_PROP_PID_FILE_EXT, "mxf"),
-	CAP_STRING(GF_CAPS_INPUT, GF_PROP_PID_MIME, "application/mxf|video/mxf"),
+	CAP_STRING(GF_CAPS_INPUT, GF_PROP_PID_MIME, "application/mxf|video/mxf|application/x-smpte-package+xml"),
 	CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_VISUAL),
 	CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_AUDIO),
 };
@@ -463,9 +485,10 @@ static const GF_FilterCapability MXFDmxCaps[] = {
 GF_FilterRegister MXFDmxRegister = {
 	.name = "mxfdmx",
 	GF_FS_SET_DESCRIPTION("MXF demultiplexer")
-	GF_FS_SET_HELP("This filter demultiplexes MXF files, the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes, DNxHD and DV pictures, and PCM sound.")
+	GF_FS_SET_HELP("This filter demultiplexes MXF files, the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes, DNxHD and DV pictures, and PCM sound. It also plays the packages of digital cinema (DCP) and of programme masters (IMF), from their asset map or a composition playlist.")
 	.private_size = sizeof(GF_MXFDmxCtx),
 	SETCAPS(MXFDmxCaps),
+	.initialize = mxfdmx_initialize,
 	.configure_pid = mxfdmx_configure_pid,
 	.process = mxfdmx_process,
 	.finalize = mxfdmx_finalize,

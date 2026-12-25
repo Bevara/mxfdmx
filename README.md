@@ -1,6 +1,6 @@
 # mxfdmx
 
-This filter demultiplexes MXF files (.mxf), the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes, DNxHD and DNxHR (VC-3), and DV pictures, each for the decoder of that codec, and PCM sound of 8 to 32 bits. DVCPRO50 and HD, MPEG-4 and uncompressed pictures have no decoder here and are ignored with a message; encrypted files are refused.
+This filter demultiplexes MXF files (.mxf), the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes, DNxHD and DNxHR (VC-3), and DV pictures, each for the decoder of that codec, and PCM sound of 8 to 32 bits. DVCPRO50 and HD, MPEG-4 and uncompressed pictures have no decoder here and are ignored with a message; encrypted files are refused. It also plays the packages of digital cinema (DCP) and of programme masters (IMF), given their asset map (ASSETMAP.xml) or a composition playlist: the reels and the clips follow each other as one programme. This needs a full solver, that fetches the other files of the package. Encrypted and 3D packages are refused.
 
 ## What it does
 
@@ -29,6 +29,33 @@ channel has its own track, the first two are the left and the right; 5.1 is
 mixed down; the other tracks are left aside. OP-Atom files, one track per file, are
 read; the other files of the clip are not looked for. Encrypted files are refused.
 
+## Packages: DCP and IMF
+
+A film is delivered as a folder: MXF files with pictures only or sound only, and
+lists in XML. The page names one of the lists, the asset map or a composition
+playlist (CPL), and leaves the folder as it is on the server:
+
+```html
+<video is="universal-video_1" src="film/ASSETMAP.xml" using="mm_solver_1.0.17"
+       with="mxfdmx_1;openjpeg_1;rgbyuv_1;isobmff_1;libx264_1;libopusenc_1" controls></video>
+```
+
+`package.c`, also in C alone, reads the lists; `dmx_package.c` asks the session
+for each file when its turn comes, one of pictures and one of sound at a time,
+and cuts them to the picture and to the sample.
+
+- **Read:** DCP of SMPTE and Interop, IMF; reels, segments, entry points, clips
+  repeated or counted in samples. From an asset map, the first playlist is played.
+- **Sound:** the first track of the composition. Of more than six channels, the
+  first six are taken as 5.1 and mixed down.
+- **Left aside:** subtitles, markers, the other tracks, the hashes of the packing
+  list. A file that is missing gives silence, or a hole in the pictures.
+- **Refused:** encrypted packages and 3D.
+- **Solver:** a full one. The minimal solvers only fetch the file that the page
+  names.
+- Each file is held whole in memory while it plays: this is for trailers and
+  short masters, not for the reels of a feature film.
+
 A page also names `isobmff_1` and `libx264_1` for a video, and `libopusenc_1`
 for its sound:
 
@@ -46,8 +73,13 @@ for its sound:
 | the MP4 that the player makes | ffmpeg's decoding of the source | as many pictures, at the same times |
 | 7 DNxHD and DNxHR files, one in OP-Atom | ffmpeg | the same bytes |
 | 250,000 damaged files, then 398,000 with DNxHR | address and undefined behaviour sanitizers | no error |
+| the lists of 244 packages, of Netflix's Photon and of ffmpeg | Python's XML reader | the same files, clips and times; the three that differ break the standard |
+| 2 packages of ffmpeg's FATE suite, 3 generated ones | their playlist, applied by hand to the files | every picture at its place, the sound the same on the sample |
+| a 4K master of Netflix (Meridian) | its playlist | 40 pictures and their sound, for the right time |
+| 48,000 damaged lists | address and undefined behaviour sanitizers | no error |
 
-The signals of the test come from `test_signals/tools/gen_mxf_samples.sh`.
+The signals of the test come from `test_signals/tools/gen_mxf_samples.sh` and
+`gen_package_samples.py`.
 
 ## Requirements
 

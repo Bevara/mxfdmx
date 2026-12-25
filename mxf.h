@@ -70,6 +70,7 @@ typedef struct
 	/* the sound: up to two tracks, of which the output is made */
 	MxfSound snd[2];
 	int nsnd;
+	int cinema;                            /* the channels are those of a cinema: 5.1 first */
 	int out_channels;                      /* 0 without sound, 1 or 2 */
 	const char *skipped_sound;             /* why there is none, or NULL */
 	int more_sound;                        /* tracks left aside */
@@ -84,6 +85,9 @@ const char *mxf_codec_name(MxfCodec codec);
 /* Reads up to n samples (of out_channels values) as 16-bit integers in the
  * order of the machine; the number read is returned, 0 at the end. */
 size_t mxf_read_sound(Mxf *m, short *out, size_t n);
+
+/* Goes to a sample, from which the reading will go on. */
+void mxf_seek_sound(Mxf *m, unsigned long long sample);
 
 /* The next H.264 unit from *at, without its start code; its size, 0 at the end. */
 size_t mxf_next_unit(const unsigned char *p, size_t n, size_t *at, const unsigned char **unit);

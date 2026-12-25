@@ -7,7 +7,9 @@ add_definitions(-fpic)
 
 SET(MXFDMX_SRC
         ${CMAKE_CURRENT_SOURCE_DIR}/dmx_mxf.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/dmx_package.c
         ${CMAKE_CURRENT_SOURCE_DIR}/mxf.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/package.c
 )
 
 SET(MXFDMX_INC
