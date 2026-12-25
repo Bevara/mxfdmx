@@ -181,6 +181,7 @@ static u32 mxfdmx_codec(const Mxf *m)
 	case MXF_J2K: return GF_CODECID_J2K;
 	case MXF_PRORES: return prores[(m->prores == 3) ? 1 : 0];
 	case MXF_DV: return GF_4CC('d', 'v', 's', 'd');
+	case MXF_DNXHD: return GF_CODECID_DNXHD;
 	default: return 0;
 	}
 }
@@ -235,6 +236,8 @@ static GF_Err mxfdmx_new_video(GF_Filter *filter, GF_MXFDmxCtx *ctx)
 		gf_filter_pid_set_property(pid, GF_PROP_PID_DECODER_CONFIG, &PROP_DATA(ctx->config, ctx->config_size));
 	if (ctx->delay)
 		gf_filter_pid_set_property(pid, GF_PROP_PID_DELAY, &PROP_LONGSINT(-(s64)ctx->delay * m->fps_den));
+	if ((m->codec == MXF_DNXHD) && m->range)
+		gf_filter_pid_set_property(pid, GF_PROP_PID_COLR_RANGE, &PROP_BOOL((m->range == 2) ? GF_TRUE : GF_FALSE));
 	if (m->codec == MXF_J2K)
 	{
 		/* the codestream does not say what its components are */
@@ -460,7 +463,7 @@ static const GF_FilterCapability MXFDmxCaps[] = {
 GF_FilterRegister MXFDmxRegister = {
 	.name = "mxfdmx",
 	GF_FS_SET_DESCRIPTION("MXF demultiplexer")
-	GF_FS_SET_HELP("This filter demultiplexes MXF files, the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes and DV pictures, and PCM sound.")
+	GF_FS_SET_HELP("This filter demultiplexes MXF files, the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes, DNxHD and DV pictures, and PCM sound.")
 	.private_size = sizeof(GF_MXFDmxCtx),
 	SETCAPS(MXFDmxCaps),
 	.configure_pid = mxfdmx_configure_pid,

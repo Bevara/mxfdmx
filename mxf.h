@@ -18,8 +18,8 @@ typedef enum
 	MXF_J2K,
 	MXF_PRORES,
 	MXF_DV,
-	/* known, and not decoded here */
 	MXF_DNXHD,
+	/* known, and not decoded here */
 	MXF_HEVC,
 	MXF_MPEG4,
 	MXF_DV_OTHER,
@@ -62,6 +62,7 @@ typedef struct
 	unsigned int fps_num, fps_den;
 	unsigned int aspect_num, aspect_den;   /* of the whole picture, 0 when unknown */
 	MxfColour colour;                      /* what JPEG 2000 does not say itself */
+	int range;                             /* of the levels of DNxHD: 0 unknown, 1 of video, 2 full */
 	unsigned int prores;                   /* chroma format: 2 for 4:2:2, 3 for 4:4:4 */
 	MxfPicture *pic;
 	size_t npic, cpic;

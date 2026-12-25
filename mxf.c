@@ -365,6 +365,17 @@ static size_t codestream(const u8 *p, size_t n)
 	return n;
 }
 
+/* The header of a picture, or of a field, of VC-3: DNxHD and DNxHR. The size of
+ * the header grows with the height in the third version. */
+static int vc3_header(const u8 *p, size_t n)
+{
+	u32 size;
+	if (n < 0x280 || p[0] || p[1])
+		return 0;
+	size = rd16(p + 2);
+	return p[4] == 3 ? size >= 0x280 && size <= 0x2170 && !(size & 3) : size == 0x280 && (p[4] == 1 || p[4] == 2);
+}
+
 /* The essence says what it is: labels differ from one maker to the next. */
 static MxfCodec recognise(const u8 *p, size_t n)
 {
@@ -380,7 +391,7 @@ static MxfCodec recognise(const u8 *p, size_t n)
 		return MXF_PRORES;
 	if ((p[0] & 0xE0) == 0 && p[0] == 0x1F && p[1] == 0x07 && p[2] == 0 && n >= 480 && (p[3] & 0x7F) == 0x3F)
 		return MXF_DV;
-	if (!p[0] && !p[1] && p[2] == 2 && p[3] == 0x80 && p[4] >= 1 && p[4] <= 3)
+	if (vc3_header(p, n))
 		return MXF_DNXHD;
 	n = n < 65536 ? n : 65536;
 	for (i = start_code(p, n, 0); i + 5 < n; i = start_code(p, n, i + 3))
@@ -734,6 +745,22 @@ static void picture_size(Mxf *m, const u8 *p, size_t n)
 			m->prores = p[20] >> 6;
 		}
 		break;
+	case MXF_DNXHD:
+		if (n >= 0x280)
+		{
+			u32 cid = rd32(p + 0x28), rows = rd16(p + 0x16C);
+			m->height = rd16(p + 0x18);
+			m->width = rd16(p + 0x1A);
+			/* these profiles store fewer columns than they announce */
+			if (cid == 1244 || cid == 1259 || cid == 1260)
+				m->width = 1440;
+			else if (cid == 1258)
+				m->width = 960;
+			/* the height is that of one field */
+			if ((p[5] & 2) && (m->height + 15) >> 4 == rows)
+				m->height *= 2;
+		}
+		break;
 	case MXF_DV:
 		m->width = 720;
 		m->height = p[3] & 0x80 ? 576 : 480;
@@ -790,6 +817,22 @@ static int cut_pictures(Mxf *m, const Reader *r, size_t at, size_t size)
 				return MXF_ERR_MEMORY;
 			i += len;
 		}
+		return MXF_OK;
+	}
+	if (m->codec == MXF_DNXHD)
+	{
+		/* at each header like the first one: a second field has the other parity */
+		for (i = 0x280; i <= size; i++)
+			if (size - i < 0x280 || (!p[i] && !memcmp(p + i, p, 6) && !memcmp(p + i + 0x18, p + 0x18, 4) && !memcmp(p + i + 0x28, p + 0x28, 4)))
+			{
+				size_t end = size - i < 0x280 ? size : i;
+				if (!add_piece(&m->pic, &m->npic, &m->cpic, at + from, end - from))
+					return MXF_ERR_MEMORY;
+				if (end == size)
+					break;
+				from = i;
+				i += 0x27F;
+			}
 		return MXF_OK;
 	}
 	if (m->codec == MXF_J2K)
@@ -948,6 +991,9 @@ static int load_pictures(Mxf *m, const Reader *r, const Track *t, size_t start)
 	m->colour = d && d->type == 0x29 ? MXF_RGB : MXF_YCC;
 	if ((v = tag(d, 0x3401, 2)) && v[0] == 0xD8)
 		m->colour = MXF_XYZ;
+	/* the level of black: 0 when the whole range is used */
+	if ((v = tag(d, 0x3304, 4)) || (v = tag(d, 0x3407, 4)))
+		m->range = rd32(v) ? 1 : 2;
 	picture_size(m, m->data + t->first, t->first_size);
 	if (m->codec == MXF_DV)
 	{
@@ -956,7 +1002,7 @@ static int load_pictures(Mxf *m, const Reader *r, const Track *t, size_t start)
 		if (one != frame)
 			m->codec = MXF_DV_OTHER;
 	}
-	if (m->codec >= MXF_DNXHD)
+	if (m->codec > MXF_DNXHD)
 		return MXF_OK;
 	if (!m->width || !m->height || m->width > 16384 || m->height > 16384)
 		return MXF_ERR_BITSTREAM;

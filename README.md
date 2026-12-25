@@ -1,6 +1,6 @@
 # mxfdmx
 
-This filter demultiplexes MXF files (.mxf), the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes and DV pictures, each for the decoder of that codec, and PCM sound of 8 to 32 bits. DNxHD, DVCPRO50 and HD, MPEG-4 and uncompressed pictures have no decoder here and are ignored with a message; encrypted files are refused.
+This filter demultiplexes MXF files (.mxf), the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes, DNxHD and DNxHR (VC-3), and DV pictures, each for the decoder of that codec, and PCM sound of 8 to 32 bits. DVCPRO50 and HD, MPEG-4 and uncompressed pictures have no decoder here and are ignored with a message; encrypted files are refused.
 
 ## What it does
 
@@ -18,7 +18,8 @@ descriptions differing from one maker to the next.
 | JPEG 2000: digital cinema, IMF, archives | `openjpeg_1`, and `rgbyuv_1` for RGB and XYZ | from 1.0.12 for more than 8 bits, 4:2:2 and XYZ |
 | ProRes | `prores_1` | |
 | DV, DVCAM, DVCPRO at 25 Mb/s | `libdv_1` | |
-| DNxHD, DVCPRO50, DVCPRO HD, MPEG-4, HEVC, uncompressed | - | ignored, with a message |
+| DNxHD and DNxHR (VC-3) | `dnxhd_1` | from 1.0.2 |
+| DVCPRO50, DVCPRO HD, MPEG-4, HEVC, uncompressed | - | ignored, with a message |
 
 The order in which H.264 and MPEG-2 pictures are shown comes from the pictures
 for H.264, from the index of the file or from the pictures for MPEG-2.
@@ -43,7 +44,8 @@ for its sound:
 | 17 files written by ffmpeg, 12 from Avid, Sony, Omneon and others (its FATE suite) | ffmpeg | the same bytes, cut at the same places, and the same samples of sound, for every codec of the table |
 | 7 H.264 streams with B pictures, one interlaced, one with open groups | the times of the same stream in MP4 | the same order |
 | the MP4 that the player makes | ffmpeg's decoding of the source | as many pictures, at the same times |
-| 250,000 damaged files | address and undefined behaviour sanitizers | no error |
+| 7 DNxHD and DNxHR files, one in OP-Atom | ffmpeg | the same bytes |
+| 250,000 damaged files, then 398,000 with DNxHR | address and undefined behaviour sanitizers | no error |
 
 The signals of the test come from `test_signals/tools/gen_mxf_samples.sh`.
 
