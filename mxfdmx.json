@@ -1,0 +1,44 @@
+{
+    "name": "mxfdmx",
+    "version": "1.0.0",
+    "description": "MXF demultiplexer",
+    "filters": [
+        "mxfdmx"
+    ],
+    "help": "This filter demultiplexes MXF files (.mxf), the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes and DV pictures, each for the decoder of that codec, and PCM sound of 8 to 32 bits. DNxHD, DVCPRO50 and HD, MPEG-4 and uncompressed pictures have no decoder here and are ignored with a message; encrypted files are refused.",
+    "support": [
+        "video",
+        "audio"
+    ],
+    "sources": "https://github.com/Bevara/mxfdmx",
+    "filter_source": {
+        "mxfdmx": "dmx_mxf.c"
+    },
+    "Format": [
+        "MXF"
+    ],
+    "extension": {
+        "mxf": "video"
+    },
+    "using": [
+        "mm_solver_minimal_1.0.1",
+        "mm_solver_1.0.1",
+        "mm_solver_1.0.2",
+        "mm_solver_1.0.3",
+        "mm_solver_1.0.4",
+        "mm_solver_1.0.5",
+        "mm_solver_1.0.6",
+        "mm_solver_1.0.7",
+        "mm_solver_1.0.8",
+        "mm_solver_1.0.9",
+        "mm_solver_1.0.10",
+        "mm_solver_1.0.11",
+        "mm_solver_1.0.14",
+        "mm_solver_1.0.15"
+    ],
+    "patents": {
+        "status": "royalty-free",
+        "note": "MXF container (SMPTE 377); the codecs it carries are decoded by other filters",
+        "checked": "2026-12-25"
+    }
+}
