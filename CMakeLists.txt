@@ -10,6 +10,7 @@ SET(MXFDMX_SRC
         ${CMAKE_CURRENT_SOURCE_DIR}/dmx_package.c
         ${CMAKE_CURRENT_SOURCE_DIR}/mxf.c
         ${CMAKE_CURRENT_SOURCE_DIR}/package.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/raw_video.c
 )
 
 SET(MXFDMX_INC

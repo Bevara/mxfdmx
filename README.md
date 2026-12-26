@@ -1,6 +1,6 @@
 # mxfdmx
 
-This filter demultiplexes MXF files (.mxf), the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes, DNxHD and DNxHR (VC-3), and DV pictures, each for the decoder of that codec, and PCM sound of 8 to 32 bits. DVCPRO50 and HD, MPEG-4 and uncompressed pictures have no decoder here and are ignored with a message; encrypted files are refused. It also plays the packages of digital cinema (DCP) and of programme masters (IMF), given their asset map (ASSETMAP.xml) or a composition playlist: the reels and the clips follow each other as one programme. This needs a full solver, that fetches the other files of the package. Encrypted and 3D packages are refused.
+This filter demultiplexes MXF files (.mxf), the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes, DNxHD and DNxHR (VC-3), DV, DVCPRO50 and DVCPRO HD pictures, each for the decoder of that codec, uncompressed pictures, 4:2:2 in 8 and 10 bits or RGB, and PCM sound of 8 to 32 bits. MPEG-4 pictures have no decoder here and are ignored with a message; encrypted files are refused. It also plays the packages of digital cinema (DCP) and of programme masters (IMF), given their asset map (ASSETMAP.xml) or a composition playlist: the reels and the clips follow each other as one programme. This needs a full solver, that fetches the other files of the package. Encrypted and 3D packages are refused.
 
 ## What it does
 
@@ -18,8 +18,10 @@ descriptions differing from one maker to the next.
 | JPEG 2000: digital cinema, IMF, archives | `openjpeg_1`, and `rgbyuv_1` for RGB and XYZ | from 1.0.12 for more than 8 bits, 4:2:2 and XYZ |
 | ProRes | `prores_1` | |
 | DV, DVCAM, DVCPRO at 25 Mb/s | `libdv_1` | |
+| DVCPRO50, DVCPRO HD | `libdv_1` | from 1.1.0 |
+| Uncompressed: 4:2:2 in 8 bits (UYVY, YUYV) and 10 bits (v210), RGB up to 16 bits, one component alone | none | read here, by `raw_video.c`; leaves in 4:2:0, 8 bits |
 | DNxHD and DNxHR (VC-3) | `dnxhd_1` | from 1.0.2 |
-| DVCPRO50, DVCPRO HD, MPEG-4, HEVC, uncompressed | - | ignored, with a message |
+| MPEG-4, HEVC, uncompressed pictures of other layouts | - | ignored, with a message |
 
 The order in which H.264 and MPEG-2 pictures are shown comes from the pictures
 for H.264, from the index of the file or from the pictures for MPEG-2.

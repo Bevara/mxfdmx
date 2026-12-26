@@ -26,6 +26,7 @@ typedef struct
 
 /* The output of the pictures, made or described again for those of this file. */
 void mxfdmx_describe_video(GF_MXFDmxCtx *ctx, const Mxf *m);
+GF_FilterPacket *mxfdmx_picture_packet(GF_MXFDmxCtx *ctx, const Mxf *m, const u8 *data, size_t size);
 GF_Err mxfdmx_new_sound(GF_Filter *filter, GF_MXFDmxCtx *ctx, u32 rate, u32 channels);
 
 GF_Err package_start(GF_Filter *filter, GF_MXFDmxCtx *ctx, const u8 *data, u32 size);

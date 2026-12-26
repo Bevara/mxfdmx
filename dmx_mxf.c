@@ -173,6 +173,9 @@ static u32 mxfdmx_codec(const Mxf *m)
 	case MXF_PRORES: return prores[(m->prores == 3) ? 1 : 0];
 	case MXF_DV: return GF_4CC('d', 'v', 's', 'd');
 	case MXF_DNXHD: return GF_CODECID_DNXHD;
+	/* the frames say which one it is */
+	case MXF_DVCPRO: return GF_4CC('d', 'v', '5', 'p');
+	case MXF_RAW: return GF_CODECID_RAW;
 	default: return 0;
 	}
 }
@@ -199,6 +202,34 @@ static GF_Err mxfdmx_new_video(GF_Filter *filter, GF_MXFDmxCtx *ctx)
 	return GF_OK;
 }
 
+/* What standard definition and the rest use, when the file does not say. */
+static int mxfdmx_matrix(const Mxf *m)
+{
+	return m->matrix ? m->matrix : (m->height > 576) ? 1 : 6;
+}
+
+/* A picture that stands on its own, as its decoder wants it. */
+GF_FilterPacket *mxfdmx_picture_packet(GF_MXFDmxCtx *ctx, const Mxf *m, const u8 *data, size_t size)
+{
+	GF_FilterPacket *pck;
+	u8 *out;
+	if (!size || (size >= 0x7FFFFFFF))
+		return NULL;
+	if (m->codec == MXF_RAW)
+	{
+		if (size < m->raw.size)
+			return NULL;
+		pck = gf_filter_pck_new_alloc(ctx->v_opid, (u32)((size_t)(m->width & ~1u) * (m->height & ~1u) * 3 / 2), &out);
+		if (pck)
+			raw_to_420(&m->raw, data, m->range != 1, mxfdmx_matrix(m), out);
+		return pck;
+	}
+	pck = gf_filter_pck_new_alloc(ctx->v_opid, (u32)size, &out);
+	if (pck)
+		memcpy(out, data, size);
+	return pck;
+}
+
 void mxfdmx_describe_video(GF_MXFDmxCtx *ctx, const Mxf *m)
 {
 	GF_FilterPid *pid = ctx->v_opid;
@@ -206,8 +237,8 @@ void mxfdmx_describe_video(GF_MXFDmxCtx *ctx, const Mxf *m)
 	gf_filter_pid_set_property(pid, GF_PROP_PID_CODECID, &PROP_UINT(mxfdmx_codec(m)));
 	gf_filter_pid_set_property(pid, GF_PROP_PID_TIMESCALE, &PROP_UINT(m->fps_num));
 	gf_filter_pid_set_property(pid, GF_PROP_PID_FPS, &PROP_FRAC_INT(m->fps_num, m->fps_den));
-	gf_filter_pid_set_property(pid, GF_PROP_PID_WIDTH, &PROP_UINT(m->width));
-	gf_filter_pid_set_property(pid, GF_PROP_PID_HEIGHT, &PROP_UINT(m->height));
+	gf_filter_pid_set_property(pid, GF_PROP_PID_WIDTH, &PROP_UINT((m->codec == MXF_RAW) ? m->width & ~1u : m->width));
+	gf_filter_pid_set_property(pid, GF_PROP_PID_HEIGHT, &PROP_UINT((m->codec == MXF_RAW) ? m->height & ~1u : m->height));
 	gf_filter_pid_set_property(pid, GF_PROP_PID_NB_FRAMES, &PROP_UINT((u32)m->npic));
 	gf_filter_pid_set_property(pid, GF_PROP_PID_DURATION, &PROP_FRAC64_INT((s64)m->npic * m->fps_den, m->fps_num));
 	if (m->aspect_num && m->aspect_den)
@@ -235,6 +266,14 @@ void mxfdmx_describe_video(GF_MXFDmxCtx *ctx, const Mxf *m)
 		gf_filter_pid_set_property(pid, GF_PROP_PID_DELAY, &PROP_LONGSINT(-(s64)ctx->delay * m->fps_den));
 	if ((m->codec == MXF_DNXHD) && m->range)
 		gf_filter_pid_set_property(pid, GF_PROP_PID_COLR_RANGE, &PROP_BOOL((m->range == 2) ? GF_TRUE : GF_FALSE));
+	if (m->codec == MXF_RAW)
+	{
+		gf_filter_pid_set_property(pid, GF_PROP_PID_PIXFMT, &PROP_UINT(GF_PIXEL_YUV));
+		gf_filter_pid_set_property(pid, GF_PROP_PID_STRIDE, &PROP_UINT(m->width & ~1u));
+		gf_filter_pid_set_property(pid, GF_PROP_PID_STRIDE_UV, &PROP_UINT(m->width / 2));
+		gf_filter_pid_set_property(pid, GF_PROP_PID_COLR_MX, &PROP_UINT(mxfdmx_matrix(m)));
+		gf_filter_pid_set_property(pid, GF_PROP_PID_COLR_RANGE, &PROP_BOOL(((m->raw.kind < RAW_RGB) && (m->range == 2)) ? GF_TRUE : GF_FALSE));
+	}
 	if (m->codec == MXF_J2K)
 	{
 		/* the codestream does not say what its components are */
@@ -310,12 +349,9 @@ static GF_Err mxfdmx_send_picture(GF_MXFDmxCtx *ctx)
 	Bool key = GF_TRUE;
 	if (m->codec == MXF_AVC)
 		pck = mxfdmx_avc_packet(ctx, data, p->size, &key);
-	else if (p->size && (p->size < 0x7FFFFFFF))
+	else
 	{
-		u8 *out;
-		pck = gf_filter_pck_new_alloc(ctx->v_opid, (u32)p->size, &out);
-		if (pck)
-			memcpy(out, data, p->size);
+		pck = mxfdmx_picture_packet(ctx, m, data, p->size);
 		if (m->codec == MXF_MPEG2)
 		{
 			/* a sequence or a group begins */
@@ -325,8 +361,6 @@ static GF_Err mxfdmx_send_picture(GF_MXFDmxCtx *ctx)
 				key = (!data[i] && !data[i + 1] && (data[i + 2] == 1) && ((data[i + 3] == 0xB3) || (data[i + 3] == 0xB8))) ? GF_TRUE : GF_FALSE;
 		}
 	}
-	else
-		pck = NULL;
 	if (pck)
 	{
 		/* H.264 may go to the output as it is, and must be decodable in time;
@@ -485,7 +519,7 @@ static const GF_FilterCapability MXFDmxCaps[] = {
 GF_FilterRegister MXFDmxRegister = {
 	.name = "mxfdmx",
 	GF_FS_SET_DESCRIPTION("MXF demultiplexer")
-	GF_FS_SET_HELP("This filter demultiplexes MXF files, the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes, DNxHD and DV pictures, and PCM sound. It also plays the packages of digital cinema (DCP) and of programme masters (IMF), from their asset map or a composition playlist.")
+	GF_FS_SET_HELP("This filter demultiplexes MXF files, the container of television production and of digital cinema: MPEG-2, H.264, JPEG 2000, ProRes, DNxHD, DV and uncompressed pictures, and PCM sound. It also plays the packages of digital cinema (DCP) and of programme masters (IMF), from their asset map or a composition playlist.")
 	.private_size = sizeof(GF_MXFDmxCtx),
 	SETCAPS(MXFDmxCaps),
 	.initialize = mxfdmx_initialize,

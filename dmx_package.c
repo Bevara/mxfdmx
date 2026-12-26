@@ -303,7 +303,6 @@ static GF_Err package_send_picture(GF_MXFDmxCtx *ctx, PackagePlayer *k)
 	const MxfPicture *pic;
 	GF_FilterPacket *pck;
 	u64 first, count;
-	u8 *out;
 	GF_Err e = package_open(k, &k->picture, c);
 	if (e == GF_NOT_READY)
 		return e;
@@ -319,21 +318,18 @@ static GF_Err package_send_picture(GF_MXFDmxCtx *ctx, PackagePlayer *k)
 		return GF_OK;
 	}
 	pic = &m->pic[first + k->v_in];
-	if (pic->size && (pic->size < 0x7FFFFFFF))
+	if ((k->last.codec != m->codec) || (k->last.w != m->width) || (k->last.h != m->height) || (k->last.colour != m->colour))
 	{
-		if ((k->last.codec != m->codec) || (k->last.w != m->width) || (k->last.h != m->height) || (k->last.colour != m->colour))
-		{
-			mxfdmx_describe_video(ctx, m);
-			gf_filter_pid_set_property(ctx->v_opid, GF_PROP_PID_TIMESCALE, &PROP_UINT(k->timescale));
-			k->last.codec = m->codec;
-			k->last.w = m->width;
-			k->last.h = m->height;
-			k->last.colour = m->colour;
-		}
-		pck = gf_filter_pck_new_alloc(ctx->v_opid, (u32)pic->size, &out);
-		if (!pck)
-			return GF_OUT_OF_MEM;
-		memcpy(out, m->data + pic->at, pic->size);
+		mxfdmx_describe_video(ctx, m);
+		gf_filter_pid_set_property(ctx->v_opid, GF_PROP_PID_TIMESCALE, &PROP_UINT(k->timescale));
+		k->last.codec = m->codec;
+		k->last.w = m->width;
+		k->last.h = m->height;
+		k->last.colour = m->colour;
+	}
+	pck = mxfdmx_picture_packet(ctx, m, m->data + pic->at, pic->size);
+	if (pck)
+	{
 		gf_filter_pck_set_cts(pck, (u64)((c->start + (Double)k->v_in * m->fps_den / m->fps_num) * k->timescale + 0.5));
 		gf_filter_pck_set_duration(pck, (u32)((u64)m->fps_den * k->timescale / m->fps_num));
 		gf_filter_pck_set_sap(pck, GF_FILTER_SAP_1);

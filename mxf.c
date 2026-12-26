@@ -74,7 +74,8 @@ const char *mxf_codec_name(MxfCodec codec)
 	case MXF_DNXHD: return "DNxHD (VC-3)";
 	case MXF_MPEG4: return "MPEG-4 Visual";
 	case MXF_HEVC: return "HEVC";
-	case MXF_DV_OTHER: return "DVCPRO50 or DVCPRO HD";
+	case MXF_DVCPRO: return "DVCPRO50 or DVCPRO HD";
+	case MXF_RAW: return "uncompressed video";
 	case MXF_AVC_BARE: return "H.264 without its parameter sets (AVC-Intra)";
 	default: return "a codec that is not recognised";
 	}
@@ -376,6 +377,28 @@ static int vc3_header(const u8 *p, size_t n)
 	return p[4] == 3 ? size >= 0x280 && size <= 0x2170 && !(size & 3) : size == 0x280 && (p[4] == 1 || p[4] == 2);
 }
 
+/* A frame of DV: its size in bytes, 0 when the format is not known. The type of
+ * the video is in the block that describes it. */
+static u32 dv_frame(const u8 *p, size_t n, u32 *width, u32 *height)
+{
+	u32 half = p[3] & 0x80 ? 1 : 0, type = n >= 480 ? p[451] & 0x1F : 0, one = half ? 144000 : 120000;
+	*width = 720;
+	*height = half ? 576 : 480;
+	switch (type)
+	{
+	case 0x04: return one * 2;
+	case 0x14:
+		*width = half ? 1440 : 1280;
+		*height = 1080;
+		return one * 4;
+	case 0x18:
+		*width = 960;
+		*height = 720;
+		return one * 2;
+	default: return one;
+	}
+}
+
 /* The essence says what it is: labels differ from one maker to the next. */
 static MxfCodec recognise(const u8 *p, size_t n)
 {
@@ -390,7 +413,10 @@ static MxfCodec recognise(const u8 *p, size_t n)
 	if (!memcmp(p + 4, "icpf", 4))
 		return MXF_PRORES;
 	if ((p[0] & 0xE0) == 0 && p[0] == 0x1F && p[1] == 0x07 && p[2] == 0 && n >= 480 && (p[3] & 0x7F) == 0x3F)
-		return MXF_DV;
+	{
+		u32 w, h;
+		return dv_frame(p, n, &w, &h) > 144000 ? MXF_DVCPRO : MXF_DV;
+	}
 	if (vc3_header(p, n))
 		return MXF_DNXHD;
 	n = n < 65536 ? n : 65536;
@@ -762,8 +788,8 @@ static void picture_size(Mxf *m, const u8 *p, size_t n)
 		}
 		break;
 	case MXF_DV:
-		m->width = 720;
-		m->height = p[3] & 0x80 ? 576 : 480;
+	case MXF_DVCPRO:
+		dv_frame(p, n, &m->width, &m->height);
 		break;
 	case MXF_MPEG2:
 		for (i = start_code(p, n, 0); i + 7 < n; i = start_code(p, n, i + 3))
@@ -786,13 +812,67 @@ static void picture_size(Mxf *m, const u8 *p, size_t n)
 	}
 }
 
+/* Pictures that are not compressed are known by their description only. */
+static void describe_raw(Mxf *m, const Set *d, size_t first_size, int whole)
+{
+	static const u8 none[4] = {0x04, 0x01, 0x02, 0x01};
+	const u8 *v = tag(d, 0x3201, 16), *lines;
+	int code = 0, fields = 0;
+	u32 depth, across, down;
+	if (!d || (d->type != 0x28 && d->type != 0x29))
+		return;
+	/* labels of the uncompressed family, 7F when it goes without saying; what
+	 * Avid calls 1:1 has a layout of its own */
+	if (v && (v[0] || v[8]))
+	{
+		if (memcmp(v, smpte, 4) || memcmp(v + 8, none, 4))
+			return;
+		if (v[12] == 0x01 && v[13] == 0x02)
+			code = v[14] << 8 | v[15];
+	}
+	if ((v = tag(d, 0x320C, 1)))
+	{
+		fields = *v == 1 ? RAW_APART : *v == 3 ? RAW_MIXED : 0;
+		/* the numbers of the first lines of both fields tell which is above */
+		if (fields == RAW_APART && (lines = tag(d, 0x320D, 16)) && rd32(lines) == 2)
+		{
+			u32 a = rd32(lines + 8), b = rd32(lines + 12), total = m->height > 576 ? 1125 : m->height > 500 ? 625 : 525;
+			if (b > a && 2 * (b - a) < total)
+				fields = RAW_APART_LOWER;
+		}
+	}
+	if (d->type == 0x29)
+		raw_set_layout(&m->raw, tag(d, 0x3401, 16));
+	else
+	{
+		v = tag(d, 0x3301, 4);
+		depth = v ? rd32(v) : 8;
+		v = tag(d, 0x3302, 4);
+		across = v ? rd32(v) : 2;
+		v = tag(d, 0x3308, 4);
+		down = v ? rd32(v) : 1;
+		if (across != 2 || down != 1)
+			return;
+		m->raw.kind = code == 0x0102 ? RAW_YUYV : code == 0x0201 || depth == 10 ? RAW_V210 : depth == 8 ? RAW_UYVY : RAW_NONE;
+	}
+	if (raw_set_size(&m->raw, m->width, m->height, fields, whole ? 0 : first_size))
+		m->codec = MXF_RAW;
+}
+
+static u32 raw_edit_unit(const Mxf *m, const Reader *r)
+{
+	return r->edit_unit >= m->raw.size ? r->edit_unit : (u32)m->raw.size;
+}
+
 /* Cuts a track stored in one element. */
 static int cut_pictures(Mxf *m, const Reader *r, size_t at, size_t size)
 {
 	const u8 *p = m->data + at;
 	size_t i = 0, from = 0;
 	int seen = 0;
-	u32 step = m->codec == MXF_DV ? (m->height == 576 ? 144000 : 120000) : m->codec == MXF_AVC ? r->edit_unit : 0;
+	u32 w, h;
+	u32 step = m->codec == MXF_DV || m->codec == MXF_DVCPRO ? dv_frame(p, size, &w, &h) :
+	           m->codec == MXF_RAW ? raw_edit_unit(m, r) : m->codec == MXF_AVC ? r->edit_unit : 0;
 	if (step)
 	{
 		for (i = 0; i < size; i += step)
@@ -952,7 +1032,7 @@ static int load_pictures(Mxf *m, const Reader *r, const Track *t, size_t start)
 	const Set *track, *d = describe(r, t->number, &track);
 	const u8 *v;
 	int err = MXF_OK, times;
-	size_t i;
+	size_t i, frame = 0, together = 1;
 	m->codec = recognise(m->data + t->first, t->first_size);
 	if ((v = tag(d, 0x3203, 4)))
 		m->width = rd32(v);
@@ -995,14 +1075,24 @@ static int load_pictures(Mxf *m, const Reader *r, const Track *t, size_t start)
 	if ((v = tag(d, 0x3304, 4)) || (v = tag(d, 0x3407, 4)))
 		m->range = rd32(v) ? 1 : 2;
 	picture_size(m, m->data + t->first, t->first_size);
-	if (m->codec == MXF_DV)
+	if ((v = tag(d, 0x321A, 16)) && v[8] == 4 && v[9] == 1 && v[10] == 1 && v[11] == 1 && v[12] == 2)
+		m->matrix = v[13] == 1 ? 6 : v[13] == 2 ? 1 : v[13] == 6 ? 9 : 0;
+	if (m->codec == MXF_OTHER)
+		describe_raw(m, d, t->first_size, t->elements == 1);
+	if (m->codec == MXF_DV || m->codec == MXF_DVCPRO)
 	{
-		size_t frame = m->height == 576 ? 144000 : 120000;
-		size_t one = t->elements > 1 ? t->first_size : r->edit_unit ? r->edit_unit : frame;
-		if (one != frame)
-			m->codec = MXF_DV_OTHER;
+		u32 w, h;
+		frame = dv_frame(m->data + t->first, t->first_size, &w, &h);
+		/* pictures at 50 and 60 Hz may go by two */
+		if (t->elements > 1 && t->first_size >= 2 * frame && t->first_size <= 8 * frame && m->fps_num < 0x10000000)
+		{
+			together = t->first_size / frame;
+			m->fps_num *= (u32)together;
+		}
 	}
-	if (m->codec > MXF_DNXHD)
+	else if (m->codec == MXF_RAW)
+		frame = m->raw.size;
+	if (m->codec > MXF_RAW)
 		return MXF_OK;
 	if (!m->width || !m->height || m->width > 16384 || m->height > 16384)
 		return MXF_ERR_BITSTREAM;
@@ -1013,14 +1103,18 @@ static int load_pictures(Mxf *m, const Reader *r, const Track *t, size_t start)
 		const u8 *k, *p;
 		size_t at = start, len;
 		while (err == MXF_OK && (p = element(m->data, m->size, &at, &k, &len)))
-			if (len && is_essence(k) && rd32(k + 12) == t->number &&
-			    !add_piece(&m->pic, &m->npic, &m->cpic, (size_t)(p - m->data), len))
-				err = MXF_ERR_MEMORY;
+			if (len && is_essence(k) && rd32(k + 12) == t->number)
+				for (i = 0; i < together && err == MXF_OK; i++)
+				{
+					size_t from = i * frame;
+					if (from < len && !add_piece(&m->pic, &m->npic, &m->cpic, (size_t)(p - m->data) + from, together > 1 && len - from > frame ? frame : len - from))
+						err = MXF_ERR_MEMORY;
+				}
 	}
 	if (err != MXF_OK)
 		return err;
 	/* a file cut short ends in the middle of a picture */
-	if ((m->codec == MXF_DV) && m->npic && m->pic[m->npic - 1].size < (m->height == 576 ? 144000u : 120000u))
+	while (frame && m->npic && m->pic[m->npic - 1].size < frame)
 		m->npic--;
 	if (m->codec == MXF_J2K)
 		for (i = 0; i < m->npic; i++)

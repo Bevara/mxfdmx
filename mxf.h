@@ -9,6 +9,7 @@
 #define MXF_H
 
 #include <stddef.h>
+#include "raw_video.h"
 
 typedef enum
 {
@@ -19,10 +20,11 @@ typedef enum
 	MXF_PRORES,
 	MXF_DV,
 	MXF_DNXHD,
+	MXF_DVCPRO,            /* DV at 50 and 100 Mb/s */
+	MXF_RAW,               /* not compressed: see raw_video.h */
 	/* known, and not decoded here */
 	MXF_HEVC,
 	MXF_MPEG4,
-	MXF_DV_OTHER,
 	MXF_AVC_BARE,
 	MXF_OTHER
 } MxfCodec;
@@ -62,7 +64,9 @@ typedef struct
 	unsigned int fps_num, fps_den;
 	unsigned int aspect_num, aspect_den;   /* of the whole picture, 0 when unknown */
 	MxfColour colour;                      /* what JPEG 2000 does not say itself */
-	int range;                             /* of the levels of DNxHD: 0 unknown, 1 of video, 2 full */
+	int range;                             /* of the levels: 0 unknown, 1 of video, 2 full */
+	int matrix;                            /* of the colours, numbered as in H.273; 0 unknown */
+	RawVideo raw;                          /* when they are not compressed */
 	unsigned int prores;                   /* chroma format: 2 for 4:2:2, 3 for 4:4:4 */
 	MxfPicture *pic;
 	size_t npic, cpic;
